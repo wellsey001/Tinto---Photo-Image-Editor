@@ -66,7 +66,7 @@ If you have version 1.0.0 on Windows, download and run the newest installer once
 - **Your looks:** save the adjustments, filter, effect and frame you've set as a named look and put it on any photo in one tap. Handy for keeping a whole shoot consistent.
 - **Dark & alternative pack:** for goths, emos, metalheads and the people who photograph, tattoo and promote them.
   - Filters: Crypt, Bloodmoon, Noir Lace, Scene Kid, Cassette, Doom, Witch House, Ghost and Ink.
-  - Effects: Grunge, Xerox, VHS (with a date stamp), Smoke, Infrared, Chroma, Blood (paint drips) and Eye glow (tap the eyes; red, white, ice, violet or gold).
+  - Effects: Grunge, Xerox, VHS (with a date stamp), Smoke, Infrared, Chroma, Blood (realistic wet drips) and Eye glow (tap the eyes; red, white, ice, violet or gold).
   - Frames: Gothic, Barbed wire, Burnt, Cracked, Coffin and Cameo.
   - 18 stickers in a Dark pack drawn in old-school tattoo flash style (skull, rose, dagger, bat, raven, coffin, candle, chain and more) and four fonts: Blackletter, Metal Mania, Creepster and Nosifer.
   - Templates for work: Gig poster, Punk zine, Club night, Band promo, Setlist, Flash day, Photo credits and Merch mockup, plus a Fresh & healed tattoo collage.

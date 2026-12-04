@@ -2296,6 +2296,109 @@ function fxTexture(name, W, H){
 }
 const fxLayerCache = new WeakMap();
 /* draw effect fx onto a copy of src (any size); base is the full photo, for its person mask */
+/* ================= blood =================
+   Painted like the real thing rather than a flat red line: an uneven smear whose width wanders, drips that
+   hang from its lower edge, narrow as they run and end in a bead, and a few flicked droplets. It's then lit as a
+   liquid: thin edges let the skin show through tinted red, thick parts go deep and nearly opaque, the rim
+   dries a little darker, it catches a sharp wet highlight on its edges and beads, and casts a faint shadow. */
+function bloodFx(o, fx, W, H, K, t){
+  const R = fxRng(fx.seed*733 + 2), M = mk(W, H), mx = M.getContext('2d');
+  mx.fillStyle = '#fff';
+  // smooth 1-D noise for wandering widths
+  const NS = []; for (let i = 0; i < 64; i++) NS.push(R());
+  const noise = s => { const i = Math.floor(s), f = s - i, a = NS[((i % 64) + 64) % 64], b = NS[(((i + 1) % 64) + 64) % 64], u = f*f*(3 - 2*f); return a + (b - a)*u; };
+  const dot = (x, y, r) => { if (r <= 0.3) return; mx.beginPath(); mx.arc(x, y, r, 0, Math.PI*2); mx.fill(); };
+  let rSum = 0, rN = 0, x0 = W, y0 = H, x1 = 0, y1 = 0;
+  const grow = (x, y, r) => { if (x - r < x0) x0 = x - r; if (y - r < y0) y0 = y - r; if (x + r > x1) x1 = x + r; if (y + r > y1) y1 = y + r; };
+  for (const st of fx.strokes){
+    const r = st.r*K, p = st.pts, off = R()*50; rSum += r; rN++;
+    // the stroke as evenly spaced samples
+    const S = [];
+    if (p.length <= 2) S.push([p[0]*W, p[1]*H, 0]);
+    else for (let i = 2; i < p.length; i += 2){
+      const ax = p[i-2]*W, ay = p[i-1]*H, bx = p[i]*W, by = p[i+1]*H, d = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(d/Math.max(0.8, r*0.18))), s0 = S.length ? S[S.length - 1][2] : 0;
+      for (let k = (S.length ? 1 : 0); k <= n; k++) S.push([ax + (bx - ax)*k/n, ay + (by - ay)*k/n, s0 + d*k/n]);
+    }
+    const len = S[S.length - 1][2];
+    const widthAt = s => {
+      const w = 0.7 + 0.45*noise(off + s/(r*2.4)) + 0.14*noise(off + 20 + s/(r*0.6));
+      const end = Math.min(1, (s + r*0.6)/(r*1.6), (len - s + r*0.6)/(r*1.6));
+      return r*w*(0.55 + 0.45*Math.max(0, end));
+    };
+    if (S.length === 1){
+      // a single dab: a pooled drop with a couple of lobes
+      const [x, y] = S[0]; dot(x, y, r*1.05); for (let k = 0; k < 3; k++){ const a = R()*Math.PI*2; dot(x + Math.cos(a)*r*0.45, y + Math.sin(a)*r*0.45, r*(0.45 + R()*0.3)); }
+      grow(x, y, r*1.6); S[0].push(r);
+    } else for (const q of S){ const w = widthAt(q[2]); q.push(w); dot(q[0], q[1], w); grow(q[0], q[1], w); }
+    // a ragged edge: small lobes pushed out along both sides
+    const nl = Math.round(len/(r*0.9)) + 2;
+    for (let k = 0; k < nl; k++){
+      const q = S[Math.floor(R()*S.length)], j = Math.min(S.length - 1, S.indexOf(q) + 1), dx = S[j][0] - q[0] || 1, dy = S[j][1] - q[1], dl = Math.hypot(dx, dy) || 1, side = R() < 0.5 ? -1 : 1;
+      const nx = -dy/dl*side, ny = dx/dl*side, rr = q[3]*(0.25 + R()*0.35);
+      dot(q[0] + nx*q[3]*0.8, q[1] + ny*q[3]*0.8, rr);
+    }
+    // drips hang from the lower edge, run straight down with a little wobble, thin out and end in a bead
+    const gap = Math.max(r*1.1, 4), chance = 0.22 + 0.55*t;
+    for (let s = R()*gap; s <= len + 0.01; s += gap*(0.6 + R()*0.9)){
+      if (R() > chance) continue;
+      let q = S[0]; for (const c of S){ if (c[2] >= s){ q = c; break; } }
+      const w0 = q[3]*(0.13 + R()*0.2), Ld = Math.min(H - q[1], r*(0.5 + 9*Math.pow(R(), 2.8))*(0.5 + t));
+      const sx = q[0] + (R() - 0.5)*q[3]*0.9, sy = q[1] + q[3]*0.45, ph = R()*6, lean = (R() - 0.5)*0.06;
+      for (let y = 0; y <= Ld; y += Math.max(0.6, w0*0.3)){
+        const k = y/Ld, w = w0*(1 - 0.35*k)*(0.9 + 0.2*noise(ph*7 + y/(r*1.3))) + w0*1.8*Math.exp(-y/(q[3]*0.5));
+        const x = sx + Math.sin(ph + y/(r*2.6))*r*0.07 + y*lean;
+        dot(x, sy + y, w);
+      }
+      const bead = w0*(1.35 + R()*0.5), ex = sx + Math.sin(ph + Ld/(r*2.6))*r*0.07 + Ld*lean;
+      dot(ex, sy + Ld - bead*0.2, bead); grow(ex, sy + Ld, bead*2); grow(sx, sy, w0*3);
+    }
+    // a few flicked droplets, stretched away from the smear
+    for (let k = 0, n = Math.round((2 + 7*t)*Math.min(3, len/(r*6) + 0.6)); k < n; k++){
+      const q = S[Math.floor(R()*S.length)], a = R()*Math.PI*2, d = q[3]*(1.6 + Math.pow(R(), 1.5)*4.5), rr = r*(0.05 + Math.pow(R(), 2)*0.2);
+      const x = q[0] + Math.cos(a)*d, y = q[1] + Math.sin(a)*d;
+      mx.save(); mx.translate(x, y); mx.rotate(a); mx.beginPath(); mx.ellipse(0, 0, rr*(1.3 + R()*0.8), rr, 0, 0, Math.PI*2); mx.fill(); mx.restore();
+      if (R() < 0.5) dot(x + Math.cos(a)*rr*2.6, y + Math.sin(a)*rr*2.6, rr*0.4);
+      grow(x, y, rr*3);
+    }
+  }
+  const rb = rSum/Math.max(1, rN);
+  // work only on the area the blood covers (plus its shadow)
+  const pad = Math.ceil(rb*1.5 + 4);
+  const bx0 = Math.max(0, Math.floor(x0) - pad), by0 = Math.max(0, Math.floor(y0) - pad), bx1 = Math.min(W, Math.ceil(x1) + pad), by1 = Math.min(H, Math.ceil(y1) + pad);
+  const BW = bx1 - bx0, BH = by1 - by0; if (BW <= 2 || BH <= 2) return;
+  const blurA = (r, dx = 0, dy = 0) => { const c = mk(BW, BH), cx = c.getContext('2d'); cx.filter = `blur(${Math.max(0.5, r).toFixed(1)}px)`; cx.drawImage(M, -bx0 + dx, -by0 + dy); return cx.getImageData(0, 0, BW, BH).data; };
+  const cov = M.getContext('2d').getImageData(bx0, by0, BW, BH).data;
+  const thick = blurA(rb*0.55), hgt = blurA(Math.max(1.1, rb*0.2)), shad = blurA(rb*0.35, rb*0.12, rb*0.28);
+  const img = o.getImageData(bx0, by0, BW, BH), d = img.data;
+  const dark = fx.blood === 'black';
+  const sig = dark ? [2.6, 2.9, 2.8] : [0.5, 3.6, 3.3], SC = dark ? [16, 9, 11] : [104, 6, 10];
+  const Lx = -0.42, Ly = -0.62, Lz = 0.66, hz = 1 + Lz, hl = Math.hypot(Lx, Ly, hz), Hx = Lx/hl, Hy = Ly/hl, Hz = hz/hl, sN = Math.max(1.5, rb*0.9);
+  for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++){
+    const i = (y*BW + x)*4, a = cov[i + 3]/255;
+    let r0 = d[i], g0 = d[i+1], b0 = d[i+2];
+    // a faint shadow under the raised liquid
+    const sh = shad[i + 3]/255*(1 - a);
+    if (sh > 0.003){ const f = 1 - 0.22*sh; r0 *= f; g0 *= f; b0 *= f; }
+    if (a < 0.004){ d[i] = r0; d[i+1] = g0; d[i+2] = b0; continue; }
+    const T = thick[i + 3]/255, depth = 0.35 + 3.4*T*T;
+    // light through the liquid: thin = red-tinted photo, thick = deep blood
+    let rr = 0, gg = 0, bb = 0;
+    { const tr = Math.exp(-sig[0]*depth), tg = Math.exp(-sig[1]*depth), tb = Math.exp(-sig[2]*depth);
+      rr = r0*tr + SC[0]*(1 - tr); gg = g0*tg + SC[1]*(1 - tg); bb = b0*tb + SC[2]*(1 - tb); }
+    // drying rim a touch darker
+    const rim = Math.max(0, 1 - T*2.2)*0.28; rr *= 1 - rim; gg *= 1 - rim; bb *= 1 - rim;
+    // surface normal from the height of the liquid
+    const xl = x > 0 ? i - 4 : i, xr = x < BW - 1 ? i + 4 : i, yu = y > 0 ? i - BW*4 : i, yd = y < BH - 1 ? i + BW*4 : i;
+    const gx = (hgt[xr + 3] - hgt[xl + 3])/255*sN, gy = (hgt[yd + 3] - hgt[yu + 3])/255*sN, nl = Math.hypot(gx, gy, 1);
+    const nx = -gx/nl, ny = -gy/nl, nz = 1/nl, nh = Math.max(0, nx*Hx + ny*Hy + nz*Hz), ndl = nx*Lx + ny*Ly + nz*Lz;
+    const shade = 0.82 + 0.4*(ndl - Lz);
+    const spec = Math.pow(nh, 140)*1.25 + Math.pow(nh, 18)*0.07;
+    rr = rr*shade + spec*255; gg = gg*shade + spec*235; bb = bb*shade + spec*235;
+    d[i] = r0 + (rr - r0)*a; d[i+1] = g0 + (gg - g0)*a; d[i+2] = b0 + (bb - b0)*a;
+  }
+  o.putImageData(img, bx0, by0);
+}
+
 function fxApply(src, fx, base, tag){
   const W = src.width, H = src.height, K = Math.max(W, H), t = fx.amt / 100;
   const out = mk(W, H), o = out.getContext('2d', {willReadFrequently: fx.id === 'glitch'}); o.drawImage(src, 0, 0);
@@ -2496,29 +2599,7 @@ function fxApply(src, fx, base, tag){
     }
     s.data.set(od); o.putImageData(s, 0, 0);
   } else if (fx.id === 'blood' && fx.strokes.length){
-    const col = fx.blood === 'black' ? [14, 8, 10] : [96, 0, 8], R = fxRng(fx.seed*733 + 2), L = mk(W, H), lx = L.getContext('2d');
-    lx.fillStyle = lx.strokeStyle = `rgb(${col})`; lx.lineCap = lx.lineJoin = 'round';
-    for (const st of fx.strokes){
-      const r = st.r*K, p = st.pts; lx.lineWidth = r*2;
-      lx.beginPath(); lx.moveTo(p[0]*W, p[1]*H); for (let i=2; i<p.length; i+=2) lx.lineTo(p[i]*W, p[i+1]*H);
-      if (p.length <= 2){ lx.arc(p[0]*W, p[1]*H, r, 0, Math.PI*2); lx.fill(); } else lx.stroke();
-      // drips run down from along the stroke
-      for (let i=0; i<p.length; i+=2){
-        if (R() > 0.6*t + 0.15) continue;
-        const x = p[i]*W + (R() - 0.5)*r*1.4, y = p[i+1]*H, len = r*(2 + R()*10)*(0.4 + t), dw = r*(0.25 + R()*0.35);
-        lx.beginPath(); lx.moveTo(x - dw, y); lx.lineTo(x - dw*0.7, y + len); lx.arc(x, y + len, dw*0.75, Math.PI, 0, true); lx.lineTo(x + dw, y); lx.fill();
-        lx.beginPath(); lx.arc(x, y + len + dw*0.1, dw*0.95, 0, Math.PI*2); lx.fill();
-      }
-      // a few splatter dots
-      for (let k=0; k<Math.round(4*t); k++){ const i = Math.floor(R()*p.length/2)*2, a = R()*Math.PI*2, d = r*(1.5 + R()*3); lx.beginPath(); lx.arc(p[i]*W + Math.cos(a)*d, p[i+1]*H + Math.sin(a)*d, r*(0.08 + R()*0.2), 0, Math.PI*2); lx.fill(); }
-    }
-    // wet look: darker edges, a shine on top
-    const sh = mk(W, H), shx = sh.getContext('2d'); shx.drawImage(L, 0, 0); shx.globalCompositeOperation = 'source-in';
-    const gl = shx.createLinearGradient(0, 0, 0, H); gl.addColorStop(0, `rgba(${col.map((v, i) => Math.min(255, v + (i ? 4 : 40)))},1)`); gl.addColorStop(1, `rgba(${col},1)`); shx.fillStyle = gl; shx.fillRect(0, 0, W, H);
-    o.globalAlpha = 0.96; o.drawImage(sh, 0, 0); o.globalAlpha = 1;
-    const hl = mk(W, H), hx = hl.getContext('2d'); hx.drawImage(L, -K*0.002, -K*0.003); hx.globalCompositeOperation = 'destination-out'; hx.drawImage(L, K*0.0015, K*0.002);
-    hx.globalCompositeOperation = 'source-in'; hx.fillStyle = 'rgba(255,190,190,.35)'; hx.fillRect(0, 0, W, H);
-    o.drawImage(hl, 0, 0);
+    bloodFx(o, fx, W, H, K, t);
   } else if (fx.id === 'eyeglow' && fx.eyes.length){
     const cols = {red:[255,40,40], white:[235,245,255], ice:[90,200,255], violet:[180,90,255], gold:[255,190,40]}, c = cols[fx.eye] || cols.red;
     for (const [nx, ny] of fx.eyes){
