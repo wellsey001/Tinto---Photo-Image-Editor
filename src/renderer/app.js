@@ -10,7 +10,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const ADJ = [
   {g:'Light'},
   {k:'exposure', label:'Exposure'}, {k:'brightness', label:'Brightness'}, {k:'contrast', label:'Contrast'},
-  {k:'highlights', label:'Highlights'}, {k:'shadows', label:'Shadows'},
+  {k:'highlights', label:'Highlights'}, {k:'shadows', label:'Shadows'}, {k:'whites', label:'Whites'}, {k:'blacks', label:'Blacks'},
   {g:'Colour'},
   {k:'saturation', label:'Saturation'}, {k:'vibrance', label:'Vibrance'}, {k:'warmth', label:'Warmth'}, {k:'tint', label:'Tint'},
   {k:'hue', label:'Hue'}, {k:'split', label:'Split tone'},
@@ -265,16 +265,31 @@ function gradePixel(G, r, g, b, out){
   out[0] = r0 + (r - r0)*A; out[1] = g0 + (g - g0)*A; out[2] = b0 + (b - b0)*A;
 }
 /* ================= image processing ================= */
+/* white balance as channel gains; gentle near the middle of the sliders, stronger towards their ends */
+function wbMul(warmth, tint, ex = 1){
+  const w0 = (warmth||0)/100, t0 = (tint||0)/100, wa = w0*(1 + w0*w0*1.5), ti = t0*(1 + t0*t0*1.5);
+  return { mR: ex*(1 + wa*0.10 + ti*0.04), mG: ex*(1 - ti*0.08), mB: ex*(1 - wa*0.12 + ti*0.04) };
+}
+function boxBlur1(a, w, h, r, passes){
+  const t = new Float32Array(a.length), n = 2*r + 1;
+  for (let p=0; p<passes; p++){
+    for (let y=0; y<h; y++){ const o = y*w; let s = (r+1)*a[o]; for (let i=1; i<=r; i++) s += a[o + Math.min(w-1, i)];
+      for (let x=0; x<w; x++){ t[o+x] = s/n; s += a[o + Math.min(w-1, x + r + 1)] - a[o + Math.max(0, x - r)]; } }
+    for (let x=0; x<w; x++){ let s = (r+1)*t[x]; for (let i=1; i<=r; i++) s += t[Math.min(h-1, i)*w + x];
+      for (let y=0; y<h; y++){ a[y*w+x] = s/n; s += t[Math.min(h-1, y + r + 1)*w + x] - t[Math.max(0, y - r)*w + x]; } }
+  }
+}
 function processImage(src, p){
   const w = src.width, h = src.height, s = src.data;
   const out = new ImageData(w, h), o = out.data;
   const ex = Math.pow(2, (p.exposure/100)*1.5);
   const gam = Math.pow(2, -(p.brightness/100)*0.8);
   const c = p.contrast/100, cf = c >= 0 ? 1 + c*1.4 : 1 + c*0.9;
-  const wa = p.warmth/100, ti = p.tint/100;
-  const mR = ex*(1 + wa*0.10 + ti*0.04), mG = ex*(1 - ti*0.08), mB = ex*(1 - wa*0.12 + ti*0.04);
+  const { mR, mG, mB } = wbMul(p.warmth, p.tint, ex);
+  // whites and blacks set the end points, the way levels do
+  const bk = (p.blacks || 0)/100, wt = (p.whites || 0)/100, bp = bk < 0 ? -bk*0.3 : -bk*0.12, wp = wt > 0 ? 1 - wt*0.3 : 1 - wt*0.2, lv = 1/(wp - bp);
   const lr = new Float32Array(256), lg = new Float32Array(256), lb = new Float32Array(256);
-  const curve = v => { v = clamp(v,0,1); v = Math.pow(v, gam); return (v-0.5)*cf + 0.5; };
+  const curve = v => { v = clamp((v - bp)*lv, 0, 1); v = Math.pow(v, gam); return (v-0.5)*cf + 0.5; };
   for (let i=0;i<256;i++){ const v=i/255; lr[i]=curve(v*mR); lg[i]=curve(v*mG); lb[i]=curve(v*mB); }
   const hl = p.highlights/100*0.32, sh = p.shadows/100*0.32, sat = 1 + p.saturation/100;
   const mono = p.mono, sep = p.sepia, fd = Math.max(0,p.fade)/100, vg = Math.max(0,p.vignette)/100;
@@ -285,6 +300,13 @@ function processImage(src, p){
   const h10=.213-hc*.213+hs*.143, h11=.715+hc*.285+hs*.140, h12=.072-hc*.072-hs*.283;
   const h20=.213-hc*.213-hs*.787, h21=.715-hc*.715+hs*.715, h22=.072+hc*.928+hs*.072;
   const cx = w/2, cy = h/2, inv = 1/Math.sqrt(cx*cx + cy*cy);
+  // a soft map of how bright each area is, for shadows and highlights
+  let loc = null, lw = 0, lh = 0;
+  if (hl || sh){
+    lw = Math.max(1, Math.ceil(w/4)); lh = Math.max(1, Math.ceil(h/4)); loc = new Float32Array(lw*lh);
+    for (let y=0; y<lh; y++) for (let x=0; x<lw; x++){ const i = (Math.min(h-1, y*4+1)*w + Math.min(w-1, x*4+1))*4; loc[y*lw+x] = 0.2126*lr[s[i]] + 0.7152*lg[s[i+1]] + 0.0722*lb[s[i+2]]; }
+    boxBlur1(loc, lw, lh, Math.max(2, Math.round(Math.max(lw, lh)/40)), 3);
+  }
   // colour grade: shadows drift toward one colour and highlights toward another
   const gd = p.grade || null, gq = [0,0,0];
   const tn = p.tone && p.tone.a > 0 ? p.tone : null, kp = p.keep && p.keep.a > 0 ? p.keep : null, cr = p.crush || 0;
@@ -294,7 +316,15 @@ function processImage(src, p){
       const i = (y*w + x)*4;
       let r = lr[s[i]], g = lg[s[i+1]], b = lb[s[i+2]];
       let L = 0.2126*r + 0.7152*g + 0.0722*b;
-      if (hl || sh){ const Lc = clamp(L,0,1); const d = hl*Lc*Lc + sh*(1-Lc)*(1-Lc); r+=d; g+=d; b+=d; L+=d; }
+      if (hl || sh){
+        // judged on the brightness of the area around each pixel, so texture keeps its contrast,
+        // and applied as a gain so colours keep their saturation instead of greying out
+        const Lc = clamp(L,0,1), B = loc ? clamp(loc[(Math.min(lh-1, y >> 2))*lw + Math.min(lw-1, x >> 2)]*0.65 + Lc*0.35, 0, 1) : Lc;
+        // shadows: a gain, strongest in dark areas, so black stays black; highlights: pulled down where the area is bright
+        const ks = sh > 0 ? 1 + sh*2.4*(1-B)*(1-B)*(1-B) : 1 + sh*1.6*(1-B)*(1-B), Lt = clamp(L*ks + hl*B*B*Math.min(1, L/Math.max(B, 0.05)), 0, 1.2);
+        const k = L > 1e-4 ? Lt/L : 1; r*=k; g*=k; b*=k;
+        L = Lt;
+      }
       if (sat !== 1){ r = L + (r-L)*sat; g = L + (g-L)*sat; b = L + (b-L)*sat; }
       if (vib){ const mx = r>g?(r>b?r:b):(g>b?g:b), mn = r<g?(r<b?r:b):(g<b?g:b), k = 1 + vib*(1 - Math.min(1, (mx-mn)*1.6)); r = L + (r-L)*k; g = L + (g-L)*k; b = L + (b-L)*k; }
       if (hue){ const r0=r, g0=g, b0=b; r = h00*r0+h01*g0+h02*b0; g = h10*r0+h11*g0+h12*b0; b = h20*r0+h21*g0+h22*b0; }
@@ -671,23 +701,79 @@ const sliders = {};
   }
   const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Double-click a slider to reset it.'; pane.appendChild(p);
 })();
-/* One-click enhance: reads the photo's brightness spread and sets light and colour to suit it. */
+/* One-click enhance, done the way an editor would by hand:
+   1. neutralise a colour cast (most of it, so sunsets and candlelight keep some warmth),
+   2. set exposure from the photo's middle tones, without pushing bright parts past white,
+   3. bring back blown highlights and open up deep shadows,
+   4. set clean white and black points so it isn't flat or hazy, then a touch of contrast,
+   5. a little vibrance if colours are dull, and light sharpening.
+   Each step is measured on a small copy of the photo with the real processing, so the result lands where intended. */
 function autoEnhance(){
   if (!prevData) return;
-  const d = prevData.data, lumHist = new Uint32Array(256); let n = 0, sum = 0, satSum = 0;
-  for (let i=0; i<d.length; i+=16){
-    const r = d[i], g = d[i+1], b = d[i+2], l = Math.round(0.2126*r + 0.7152*g + 0.0722*b);
-    lumHist[l]++; n++; sum += l; satSum += (Math.max(r,g,b) - Math.min(r,g,b)) / 255;
-  }
-  const pct = q => { let acc = 0; for (let i=0;i<256;i++){ acc += lumHist[i]; if (acc >= q*n) return i/255; } return 1; };
-  const lo = pct(0.02), hi2 = pct(0.98), mean = sum/n/255, sat = satSum/n;
+  // a small copy to measure on
+  const sw = Math.min(256, prevData.width), shh = Math.max(1, Math.round(prevData.height*sw/prevData.width));
+  const tmp = mk(prevData.width, prevData.height); tmp.getContext('2d').putImageData(prevData, 0, 0);
+  const small = scaleCanvas(tmp, sw, shh).getContext('2d').getImageData(0, 0, sw, shh);
+  const stats = img => {
+    const d = img.data, hist = new Uint32Array(256); let n = 0, sat = 0, s1 = 0, s2 = 0;
+    for (let i=0; i<d.length; i+=4){ const r = d[i], g = d[i+1], b = d[i+2], l = 0.2126*r + 0.7152*g + 0.0722*b; hist[Math.min(255, Math.round(l))]++; n++; s1 += l; s2 += l*l;
+      const mx = Math.max(r,g,b), mn = Math.min(r,g,b); sat += mx > 0 ? (mx - mn)/mx : 0; }
+    const pct = q => { let acc = 0; for (let i=0; i<256; i++){ acc += hist[i]; if (acc >= q*n) return i/255; } return 1; };
+    const frac = (a, b) => { let c = 0; for (let i=Math.round(a*255); i<=Math.round(b*255); i++) c += hist[i]; return c/n; };
+    const mean = s1/n/255;
+    return { pct, frac, mean, std: Math.sqrt(Math.max(0, s2/n/65025 - mean*mean)), sat: sat/n };
+  };
+  const run = p => processImage(small, effective('none', 100, p));
   const p = defaults();
-  p.exposure = Math.round(clamp(Math.log2(0.47/Math.max(mean, 0.02))/1.5*100*0.8, -45, 45));
-  p.contrast = Math.round(clamp((0.82 - (hi2 - lo))*90, -15, 35));
-  p.highlights = hi2 > 0.96 ? -25 : 0;
-  p.shadows = lo < 0.04 ? 18 : 0;
-  p.vibrance = Math.round(clamp((0.32 - sat)*120, 0, 35));
-  p.sharpness = 15;
+
+  // 1. colour cast: whites and greys show the colour of the light. Take the brightest low-colour areas (white walls, clouds,
+  //    paper, a white cup) and find the warmth and tint that make them neutral.
+  { const d = small.data, cand = [];
+    for (let i=0; i<d.length; i+=4){ const r = d[i]/255, g = d[i+1]/255, b = d[i+2]/255, mx = Math.max(r,g,b), mn = Math.min(r,g,b), l = 0.2126*r + 0.7152*g + 0.0722*b;
+      if (l < 0.2 || mx > 0.985 || (mx - mn)/mx > 0.38) continue; cand.push([l, r, g, b]); }
+    const total = d.length/4;
+    if (cand.length > total*0.01){
+      cand.sort((a, b) => b[0] - a[0]);
+      const top = cand.slice(0, Math.max(20, Math.round(cand.length*0.25))); let R = 0, G = 0, B = 0;
+      for (const c of top){ R += c[1]; G += c[2]; B += c[3]; }
+      const wantR = G/R, wantB = G/B; let best = 1e9, bw = 0, bt = 0;
+      for (let w=-100; w<=100; w+=2) for (let t=-100; t<=100; t+=2){ const m = wbMul(w, t), e = (m.mR/m.mG - wantR)**2 + (m.mB/m.mG - wantB)**2 + (w*w + t*t)*1e-7; if (e < best){ best = e; bw = w; bt = t; } }
+      // fewer neutral areas = less sure; always leave a little of the original light so scenes keep their mood
+      // night and low-light shots are usually lit by several different lights, so correct them only gently
+      let med = 0, topL = 0; { const ls = []; for (let i=0; i<d.length; i+=16) ls.push(0.2126*d[i] + 0.7152*d[i+1] + 0.0722*d[i+2]); ls.sort((a, b) => a - b); med = ls[ls.length >> 1]/255; topL = ls[Math.floor(ls.length*0.998)]/255; }
+      const night = med < 0.25 && topL > 0.78;
+      const strength = 0.85*clamp(cand.length/(total*0.06), 0.4, 1)*(night ? 0.35 : 1);
+      p.warmth = Math.round(clamp(bw*strength, -75, 75)); p.tint = Math.round(clamp(bt*strength, -60, 60));
+      if (Math.abs(p.warmth) < 5) p.warmth = 0; if (Math.abs(p.tint) < 5) p.tint = 0;
+    }
+  }
+  // 2. exposure from the middle tones, kept below the point where highlights would clip
+  { const st = stats(run(p)), med = Math.max(0.02, st.pct(0.5)), p99 = Math.max(0.05, st.pct(0.99));
+    const target = 0.46 + (med - 0.46)*0.3;
+    let e = Math.log2(target/med)/1.5;
+    if (e > 0) e = Math.min(e, Math.max(0, Math.log2(0.97/p99)/1.5) + 0.12);
+    if (e > 0 && med < 0.3 && st.pct(0.998) > 0.78) e = Math.min(e, 0.1);
+    p.exposure = Math.round(clamp(e*100, -50, 50));
+  }
+  // 3. highlights and shadows
+  { const st = stats(run(p));
+    const blown = st.frac(0.96, 1), deep = st.frac(0, 0.14);
+    p.highlights = blown > 0.01 ? -Math.round(clamp(blown*500, 15, 55)) : (st.pct(0.97) > 0.9 ? -10 : 0);
+    p.shadows = deep > 0.12 ? Math.round(clamp((deep - 0.08)*160, 8, 50)) : 0;
+  }
+  // 4. clean white and black points, then contrast if it still looks flat
+  { const st = stats(run(p)), lo = st.pct(0.004), hi = st.pct(0.996);
+    p.blacks = Math.round(lo > 0.012 ? clamp(-(lo - 0.012)/0.3*100, -80, 0) : clamp((0.012 - lo)/0.12*100*0.5, 0, 10));
+    const bk = p.blacks/100, bp = bk < 0 ? -bk*0.3 : -bk*0.12, wpNeed = bp + (hi - bp)/0.985;
+    p.whites = Math.round(wpNeed < 1 ? clamp((1 - wpNeed)/0.3*100, 0, 60) : clamp((1 - wpNeed)/0.2*100, -30, 0));
+    const st2 = stats(run(p));
+    p.contrast = Math.round(clamp((0.22 - st2.std)*110, -8, 18));
+  }
+  // 5. colour and detail
+  { const st = stats(run(p));
+    p.vibrance = Math.round(clamp((0.34 - st.sat)*120, 0, 35));
+    p.sharpness = 18;
+  }
   S.params = p; syncUI(); render(); commit();
   toast('Auto-adjusted. Fine-tune with the sliders, or Undo to go back.');
 }
@@ -723,6 +809,7 @@ function buildThumbs(){
 }
 function paintStrength(){ const st = $('#strength'); st.value = S.strength; fill(st, S.strength, 0); $('#strengthOut').textContent = S.strength; }
 function syncUI(){
+  for (const k of KEYS) if (typeof S.params[k] !== "number") S.params[k] = 0;   // projects saved before a slider existed
   KEYS.forEach(paintSlider);
   for (const id in thumbs) thumbs[id].b.setAttribute('aria-pressed', String(id===S.filter));
   $('#strengthRow').hidden = S.filter==='none'; paintStrength();

@@ -59,8 +59,8 @@ If you have version 1.0.0 on Windows, download and run the newest installer once
 
 ## Features
 
-- **Adjust:** exposure, brightness, contrast, highlights, shadows, saturation, vibrance, warmth, tint, hue, split tone, fade, vignette, grain and sharpness, with a live RGB histogram and clipping warning.
-- **Auto:** one click sets light and colour to suit the photo.
+- **Adjust:** exposure, brightness, contrast, highlights, shadows, whites, blacks, saturation, vibrance, warmth, tint, hue, split tone, fade, vignette, grain and sharpness, with a live RGB histogram and clipping warning.
+- **Auto:** one click edits the photo the way a photo editor would: removes colour casts, sets exposure from the mid-tones without blowing out bright areas, recovers highlights, opens up shadows, sets clean white and black points so nothing looks flat or hazy, then adds a touch of contrast, vibrance and sharpening. Night shots stay night shots.
 - **Filters:** 33 presets, from Cinema and Portra to Lomo, Vintage and Silver, with live thumbnails and a strength slider.
 - **Hex it:** one tap gives the photo a dark, alternative colour grade, picked to suit the photo, the way a colourist would do it: skin kept natural, shadows and highlights tinted, film-style blacks. Tap again for another of the eight.
 - **Your looks:** save the adjustments, filter, effect and frame you've set as a named look and put it on any photo in one tap. Handy for keeping a whole shoot consistent.
