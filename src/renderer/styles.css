@@ -517,3 +517,10 @@ select option{background-color:#1e2025;color:#f1f0ec}
 .look-save .input{flex:1;min-width:0}
 
 .fgroup{grid-column:1/-1;margin:10px 0 2px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#9aa0aa)}
+
+/* Settings on Android: the logo is the button, with a small gear on its corner */
+.brand{position:relative}
+.logo-gear{position:absolute;left:-8px;top:50%;transform:translateY(-50%);width:48px;height:48px;background:none;border:0;padding:0;cursor:pointer;z-index:1;border-radius:14px}
+.logo-gear[hidden]{display:none}
+.logo-gear svg{position:absolute;right:1px;bottom:1px;width:18px;height:18px;padding:2px;box-sizing:border-box;border-radius:50%;background:var(--surface);color:var(--fg);box-shadow:0 0 0 1px var(--line)}
+.btn.mid{justify-content:center}

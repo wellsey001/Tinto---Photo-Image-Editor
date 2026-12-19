@@ -5371,7 +5371,7 @@ function photoMenu(at){
     ...(NATIVE ? [] : [{label:'Copy picture', act:copyPicture}]),
     {label:'Export…', act:() => $('#exportBtn').click()},
     {label:'Open photo…', act:() => openPhoto()},
-    ...(NATIVE ? ['-', {label:'Check for updates', act:() => { toast('Checking for updates…'); checkAndroidUpdate(true); }}] : []),
+    ...(NATIVE ? ['-', {label:'Settings…', act:() => $('#settingsBtn').click()}, {label:'Check for updates', act:() => { toast('Checking for updates…'); checkAndroidUpdate(true); }}] : []),
   ];
 }
 
@@ -5564,6 +5564,19 @@ if (NATIVE){
     if (tab !== 'adjust'){ setTab('adjust'); return; }
     App.minimizeApp();
   });
+}
+
+/* Android settings. mobile/opening.js reads tinto.opening before anything else loads. */
+if (NATIVE){
+  const box = $('#setOpening'), modal = $('#settingsModal');
+  const shut = () => { modal.hidden = true; $('#settingsBtn').focus(); };
+  try { box.checked = localStorage.getItem('tinto.opening') !== 'false'; } catch { box.checked = true; }
+  box.onchange = () => { try { localStorage.setItem('tinto.opening', String(box.checked)); } catch {} };
+  $('#settingsBtn').hidden = false;
+  $('#settingsBtn').onclick = () => { modal.hidden = false; box.focus(); };
+  $('#setDone').onclick = shut;
+  modal.onclick = e => { if (e.target === modal) shut(); };
+  $('#setUpdates').onclick = () => { shut(); toast('Checking for updates…'); checkAndroidUpdate(true); };
 }
 
 /* Android updates: Tinto looks at the newest GitHub release once a day. When it has a newer APK,
