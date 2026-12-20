@@ -93,7 +93,7 @@
     if (ortLib) return ortLib;
     ortLib = new Promise((res, rej) => {
       const s = document.createElement('script'); s.src = new URL('vendor/ort/ort.wasm.min.js', document.baseURI).href;
-      s.onload = () => { const ort = window.ort; ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = new URL('vendor/ort/', document.baseURI).href; res(ort); };
+      s.onload = () => { const ort = window.ort; ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = true; /* the AI runs in a worker, so the screen stays responsive */ ort.env.wasm.wasmPaths = new URL('vendor/ort/', document.baseURI).href; res(ort); };
       s.onerror = () => { ortLib = null; rej(new Error('The AI engine is missing from this build.')); };
       document.head.appendChild(s);
     });

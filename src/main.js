@@ -474,12 +474,19 @@ ipcMain.handle('photo:unblur', async (event, req) => {
   if (!(rgb instanceof Uint8Array) || !Number.isInteger(w) || !Number.isInteger(h) || rgb.length !== w * h * 3 || !opts || !(opts.sharpen || opts.faces)) {
     throw new Error('There’s no picture to fix.');
   }
-  const send = p => { if (!event.sender.isDestroyed()) event.sender.send('photo:unblur-progress', p); };
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const send = p => {
+    if (event.sender.isDestroyed()) return;
+    event.sender.send('photo:unblur-progress', p);
+    // the taskbar button fills up too, so it's clear Tinto is busy even when it's in the background
+    if (win && !win.isDestroyed()) win.setProgressBar(p.phase === 'working' || p.phase === 'download' ? Math.max(0.02, Math.min(1, p.progress || 0)) : 2);
+  };
   cutoutBusy = true;
   try {
     return await cutout.unblur(rgb, w, h, { sharpen: !!opts.sharpen, faces: !!opts.faces, strength: Math.max(0, Math.min(1, Number(opts.strength) || 0)) }, send);
   } finally {
     cutoutBusy = false;
+    if (win && !win.isDestroyed()) win.setProgressBar(-1);
   }
 });
 ipcMain.on('photo:unblur-cancel', () => cutout.cancelUnblur());

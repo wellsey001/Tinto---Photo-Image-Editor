@@ -112,12 +112,13 @@
 
   /* ---------- redrawing faces (CodeFormer) ---------- */
   async function fixFaces(run, rgb, w, h, {strength = 0.8, onProgress = () => {}, stop = () => false} = {}){
-    onProgress({phase: 'working', step: 'faces-find', progress: 0});
+    onProgress({phase: 'working', step: 'faces-find', progress: 0, w, h});
     const faces = await findFaces(run, rgb, w, h, stop);
     const out = new Uint8Array(rgb), F = 512, px = new Float32Array(3);
+    const boxes = faces.map(f => [Math.round(f.x), Math.round(f.y), Math.round(f.w), Math.round(f.h)]);   // so the app can show which face it's on
     for (let n = 0; n < faces.length; n++){
       if (stop()) throw cancelled();
-      onProgress({phase: 'working', step: 'faces', done: n, total: faces.length, progress: n/faces.length});
+      onProgress({phase: 'working', step: 'faces', done: n, total: faces.length, progress: n/faces.length, boxes, current: n, w, h});
       const M = similarity(faces[n].pts, FACE_PTS), Mi = invert(M);
       // the face, upright, in a 512 square, as -1..1
       const inp = new Float32Array(3*F*F), plane = F*F;
@@ -145,7 +146,7 @@
         }
       }
     }
-    onProgress({phase: 'working', step: 'faces', done: faces.length, total: faces.length, progress: 1});
+    onProgress({phase: 'working', step: 'faces', done: faces.length, total: faces.length, progress: 1, boxes, current: -1, w, h});
     return {rgb: out, faces: faces.length};
   }
 
@@ -162,8 +163,8 @@
     const ramp = i => Math.min(1, (Math.min(i, TILE - 1 - i) + 1)/OVERLAP);
     for (let t = 0; t < tiles.length; t++){
       if (stop()) throw cancelled();
-      onProgress({phase: 'working', step: 'sharpen', done: t, total: tiles.length, progress: t/tiles.length});
       const [x0, y0] = tiles[t], inp = new Float32Array(3*plane);
+      onProgress({phase: 'working', step: 'sharpen', done: t, total: tiles.length, progress: t/tiles.length, tile: [x0, y0, Math.min(TILE, w - x0), Math.min(TILE, h - y0)], w, h});
       // a photo smaller than a tile is padded by repeating its edge
       for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++){
         const sx = Math.min(w - 1, x0 + x), sy = Math.min(h - 1, y0 + y), q = (sy*w + sx)*3, i = y*TILE + x;

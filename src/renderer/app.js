@@ -1737,6 +1737,40 @@ $('#upGo').onclick = async () => {
   }
 };
 
+/* ---------- the "working on your photo" overlay ----------
+   Dims the photo, outlines the part being worked on (a tile while sharpening, each face while fixing faces)
+   and shows a card with what's happening, a progress bar, time left and Cancel. */
+const WORK = {on: false, last: null};
+function workShow(title, onCancel){
+  WORK.on = true; WORK.last = null; $('#workTitle').textContent = title; $('#workMsg').textContent = 'Getting ready…';
+  $('#workLeft').textContent = ''; $('#workFill').style.width = '0%'; $('#workMarks').innerHTML = ''; $('#work').hidden = false;
+  $('#workCancel').onclick = () => { $('#workMsg').textContent = 'Stopping…'; onCancel(); };
+}
+function workHide(){ WORK.on = false; $('#work').hidden = true; $('#workMarks').innerHTML = ''; }
+function workUpdate(msg, progress, left, marks){
+  if (!WORK.on) return;
+  $('#workMsg').textContent = msg; $('#workLeft').textContent = left || '';
+  if (progress != null) $('#workFill').style.width = Math.round(progress*100) + '%';
+  if (marks !== undefined){ WORK.last = marks; workMarks(); }
+}
+// marks: {w, h, sweep, rects: [{x, y, w, h, cls}]} in photo pixels, placed over the photo as it's shown now
+function workMarks(){
+  const m = WORK.last, box = $('#workMarks'); box.innerHTML = '';
+  if (!m) return;
+  const sr = $('#stage').getBoundingClientRect(), vr = $('#view').getBoundingClientRect();
+  const fx = vr.width/m.w, fy = vr.height/m.h, ox = vr.left - sr.left, oy = vr.top - sr.top;
+  if (m.sweep){
+    const sw = document.createElement('div'); sw.style.cssText = `position:absolute;left:${ox}px;top:${oy}px;width:${vr.width}px;height:${vr.height}px;overflow:hidden`;
+    const bar = document.createElement('div'); bar.className = 'busy-sweep'; sw.appendChild(bar); box.appendChild(sw);
+  }
+  for (const r of m.rects || []){
+    const d = document.createElement('div'); d.className = 'busy-mark ' + (r.cls || '');
+    d.style.left = (ox + r.x*fx) + 'px'; d.style.top = (oy + r.y*fy) + 'px'; d.style.width = (r.w*fx) + 'px'; d.style.height = (r.h*fy) + 'px';
+    box.appendChild(d);
+  }
+}
+window.addEventListener('resize', () => { if (WORK.on) workMarks(); });
+
 /* ---------- Fix blur (Restormer for the whole photo, CodeFormer for faces; see unblur-core.js) ---------- */
 var ubBusy = false, ubStrength = 80;   // var: syncUnblur can be reached before this part has run
 var ubEngine = () => { const a = AI(); return a && a.unblur ? a : null; };
@@ -1779,21 +1813,28 @@ $('#ubGo').onclick = async () => {
   let hasAlpha = false;
   for (let i=0, j=0, q=0; i<w*h; i++, j+=4, q+=3){ rgb[q] = d[j]; rgb[q+1] = d[j+1]; rgb[q+2] = d[j+2]; if (d[j+3] < 255) hasAlpha = true; }
   $('#ubStatus').hidden = false; $('#ubBar').style.width = '0%'; $('#ubMsg').textContent = 'Getting ready…';
+  workShow('Fixing blur', () => { const a = ubEngine(); if (a) a.cancelUnblur(); $('#ubMsg').textContent = 'Stopping…'; });
   let t0 = 0, lastStep = '';
   const stop = ai.onUnblurProgress(p => {
-    if (p.phase === 'loading') $('#ubMsg').textContent = 'Getting ready…';
-    else if (p.phase === 'download'){ const pc = Math.round((p.progress || 0)*100); $('#ubMsg').textContent = `Downloading the AI models (first time only)… ${pc}%`; $('#ubBar').style.width = pc + '%'; }
+    if (p.phase === 'loading'){ $('#ubMsg').textContent = 'Getting ready…'; workUpdate('Getting the AI ready…', null, '', null); }
+    else if (p.phase === 'download'){ const pc = Math.round((p.progress || 0)*100); $('#ubMsg').textContent = `Downloading the AI models (first time only)… ${pc}%`; $('#ubBar').style.width = pc + '%';
+      workUpdate(`Downloading the AI models… ${pc}%`, p.progress || 0, 'First time only', null); }
     else if (p.phase === 'working'){
       if (p.step !== lastStep){ lastStep = p.step; t0 = performance.now(); }
       // sharpening is most of the work when it's on
       const share = opts.sharpen && opts.faces ? (p.step === 'sharpen' ? [0, 0.85] : [0.85, 0.15]) : [0, 1];
       const pr = share[0] + share[1]*(p.progress || 0); $('#ubBar').style.width = Math.round(pr*100) + '%';
-      if (p.step === 'faces-find') $('#ubMsg').textContent = 'Looking for faces…';
+      if (p.step === 'faces-find'){ $('#ubMsg').textContent = 'Looking for faces…'; workUpdate('Looking for faces…', pr, '', {w: p.w, h: p.h, sweep: true}); }
       else {
-        const what = p.step === 'sharpen' ? 'Sharpening' : `Fixing faces${p.total ? ` (${Math.min(p.done + 1, p.total)} of ${p.total})` : ''}`;
+        const what = p.step === 'sharpen' ? `Sharpening the photo${p.total ? ` (part ${Math.min(p.done + 1, p.total)} of ${p.total})` : ''}` : `Fixing faces${p.total ? ` (${Math.min(p.done + 1, p.total)} of ${p.total})` : ''}`;
         let left = '';
-        if (p.done > 0 && p.total){ const s = (performance.now() - t0)/p.done*(p.total - p.done)/1000; left = s < 60 ? ' · under a minute left' : ` · about ${Math.round(s/60)} min left`; }
-        $('#ubMsg').textContent = `${what}…${left}`;
+        if (p.done > 0 && p.total){ const s = (performance.now() - t0)/p.done*(p.total - p.done)/1000; left = s < 60 ? 'under a minute left' : `about ${Math.round(s/60)} min left`; }
+        else left = 'working out the time left…';
+        $('#ubMsg').textContent = `${what}… · ${left}`;
+        const marks = p.step === 'sharpen'
+          ? (p.tile ? {w: p.w, h: p.h, rects: [{x: p.tile[0], y: p.tile[1], w: p.tile[2], h: p.tile[3], cls: 'now tile'}]} : undefined)
+          : (p.boxes ? {w: p.w, h: p.h, rects: p.boxes.map((b, i) => ({x: b[0], y: b[1], w: b[2], h: b[3], cls: i === p.current ? 'now' : i < p.current || p.current < 0 ? 'done' : ''}))} : undefined);
+        workUpdate(what + '…', pr, left, marks);
       }
     }
   });
@@ -1812,7 +1853,7 @@ $('#ubGo').onclick = async () => {
     else if (e && /memory|allocat|bad_alloc/i.test(String(e.message))) toast('Not enough memory to sharpen a photo this big. Shrink it in Resize first, or untick Sharpen.');
     else toast('The photo couldn’t be fixed. The first time, Tinto needs the internet to download the AI models.');
   } finally {
-    stop(); ubBusy = false; $('#ubStatus').hidden = true; syncUnblur();
+    stop(); ubBusy = false; $('#ubStatus').hidden = true; workHide(); syncUnblur();
   }
 };
 

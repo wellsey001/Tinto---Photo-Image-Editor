@@ -28,6 +28,15 @@
   <main class="work">
     <section class="stage" id="stage" aria-label="Photo">
       <div class="stage-inner" id="viewWrap"><canvas id="view" width="10" height="10"></canvas></div>
+      <div class="busy-ov" id="work" hidden aria-live="polite">
+        <div class="busy-marks" id="workMarks"></div>
+        <div class="busy-card">
+          <div class="busy-head"><span class="busy-spin" aria-hidden="true"></span><b id="workTitle">Fixing blur</b></div>
+          <span class="busy-msg" id="workMsg">Getting ready…</span>
+          <div class="busy-track"><div class="busy-fill" id="workFill"></div></div>
+          <div class="busy-foot"><span id="workLeft"></span><button class="btn small" id="workCancel" type="button">Cancel</button></div>
+        </div>
+      </div>
       <div class="stage-inner" id="collageWrap" hidden><canvas id="collage" width="10" height="10" aria-label="Collage"></canvas></div>
       <input type="file" id="collageInput" accept="image/*" multiple hidden>
       <div class="sel" id="sel" hidden>
