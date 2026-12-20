@@ -197,6 +197,10 @@ jobs:
           cp $T/transformers.min.js www/vendor/transformers/transformers.min.js
           cp $T/ort-wasm-simd-threaded.jsep.* www/vendor/transformers/ 2>/dev/null || cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.* www/vendor/transformers/
           ls -la www/vendor/transformers
+          # Fix blur's face models run on onnxruntime-web directly (plain WebAssembly build, one thread)
+          mkdir -p www/vendor/ort
+          cp node_modules/onnxruntime-web/dist/ort.wasm.min.js node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs www/vendor/ort/
+          ls -la www/vendor/ort
           # and they need WebAssembly, the model downloads and the update check, which the desktop page doesn't
           sed -i "s#script-src 'self'#script-src 'self' 'wasm-unsafe-eval'#; s#connect-src 'self' blob: data:#connect-src 'self' blob: data: https:#" www/index.html
           grep -o "Content-Security-Policy[^>]*" www/index.html

@@ -9,7 +9,7 @@
   const LIB = new URL('vendor/transformers/transformers.min.js', document.baseURI).href;
   const SEG_MODEL = 'Xenova/modnet', SKY_MODEL = 'Xenova/segformer-b0-finetuned-ade-512-512';
   const UPSCALE = {2: {id:'Xenova/swin2SR-lightweight-x2-64', dtype:'fp32'}, 4: {id:'Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr', dtype:'q8'}};
-  const listeners = {person: new Set(), sky: new Set(), upscale: new Set()};
+  const listeners = {person: new Set(), sky: new Set(), upscale: new Set(), unblur: new Set()};
   let stopUpscale = false;
   const ready = {}, loading = {};
   let T = null, busy = false;
@@ -84,6 +84,64 @@
       return window.TintoUpscaleTiles(T, model, processor, rgb, w, h, f, emit, () => stopUpscale);
     });
   }
+  /* Fix blur (faces): YuNet finds faces, CodeFormer redraws them (see unblur-core.js). These aren't transformers.js
+     models, so they run on onnxruntime-web directly (vendor/ort/). The whole-photo sharpen needs several GB of memory,
+     too much for a phone, so the Android app offers the faces part only. Models are kept in the WebView's cache. */
+  let ortLib = null, stopUnblur = false;
+  const sessions = {};
+  function loadOrt(){
+    if (ortLib) return ortLib;
+    ortLib = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = new URL('vendor/ort/ort.wasm.min.js', document.baseURI).href;
+      s.onload = () => { const ort = window.ort; ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = new URL('vendor/ort/', document.baseURI).href; res(ort); };
+      s.onerror = () => { ortLib = null; rej(new Error('The AI engine is missing from this build.')); };
+      document.head.appendChild(s);
+    });
+    return ortLib;
+  }
+  async function modelBytes(key, onBytes){
+    const m = window.TintoUnblur.MODELS[key], cache = await caches.open('tinto-unblur');
+    const hit = await cache.match(m.url);
+    if (hit) return new Uint8Array(await hit.arrayBuffer());
+    const res = await fetch(m.url);
+    if (!res.ok || !res.body) throw new Error(`Couldn’t download ${m.file} (${res.status}).`);
+    const total = Number(res.headers.get('content-length')) || m.mb*1e6, reader = res.body.getReader(), parts = [];
+    let got = 0;
+    for (;;){
+      if (stopUnblur){ try { reader.cancel(); } catch {} throw Object.assign(new Error('cancelled'), {cancelled: true}); }
+      const {done, value} = await reader.read(); if (done) break;
+      parts.push(value); got += value.length; onBytes(key, got, total);
+    }
+    const all = new Uint8Array(got); let o = 0; for (const p of parts){ all.set(p, o); o += p.length; }
+    try { await cache.put(m.url, new Response(all, {headers: {'content-type': 'application/octet-stream'}})); } catch {}
+    return all;
+  }
+  async function unblur(rgb, w, h, opts){
+    return exclusive(async () => {
+      const emit = emitter('unblur'); stopUnblur = false;
+      if (!opts.faces) throw new Error('On the phone, Fix blur works on faces.');
+      emit({phase:'loading'});
+      const ort = await loadOrt(), need = ['yunet', 'codeformer'], bytes = {}, sizes = {};
+      for (const k of need) sizes[k] = window.TintoUnblur.MODELS[k].mb*1e6;
+      for (const k of need) if (!sessions[k]){
+        const buf = await modelBytes(k, (key, got, total) => {
+          bytes[key] = got; sizes[key] = total;
+          emit({phase:'download', progress: Object.values(bytes).reduce((a, b) => a + b, 0) / Object.values(sizes).reduce((a, b) => a + b, 0)});
+        });
+        emit({phase:'loading'});
+        sessions[k] = await ort.InferenceSession.create(buf, {executionProviders: ['wasm']});
+      }
+      const run = async (key, data, dims) => {
+        const s = sessions[key], out = await s.run({[s.inputNames[0]]: new ort.Tensor('float32', data, dims)}), r = {};
+        for (const k in out) r[k] = {data: out[k].data, dims: out[k].dims};
+        return r;
+      };
+      const r = await window.TintoUnblur.unblur(run, rgb, w, h, {sharpen: false, faces: true, strength: opts.strength ?? 0.8, onProgress: emit, stop: () => stopUnblur});
+      return {rgb: r.rgb, faces: r.faces};
+    });
+  }
+
   const on = kind => cb => { listeners[kind].add(cb); return () => listeners[kind].delete(cb); };
-  window.WEB_AI = {removeBackground, onRemoveBgProgress: on('person'), skyMask, onSkyProgress: on('sky'), upscale, cancelUpscale: () => { stopUpscale = true; }, onUpscaleProgress: on('upscale')};
+  window.WEB_AI = {removeBackground, onRemoveBgProgress: on('person'), skyMask, onSkyProgress: on('sky'), upscale, cancelUpscale: () => { stopUpscale = true; }, onUpscaleProgress: on('upscale'),
+    unblur, cancelUnblur: () => { stopUnblur = true; }, onUnblurProgress: on('unblur'), unblurSharpen: false};
 })();

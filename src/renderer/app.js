@@ -1647,7 +1647,7 @@ new ResizeObserver(() => { if (tab==='crop') placeOverlay(); placeSel(); }).obse
 /* ================= resize ================= */
 let locked = true;
 const rw = $('#rw'), rh = $('#rh');
-function syncResize(){ rw.value = S.base.width; rh.value = S.base.height; resizeReadout(); if (typeof syncUpscale === 'function') syncUpscale(); }
+function syncResize(){ rw.value = S.base.width; rh.value = S.base.height; resizeReadout(); if (typeof syncUpscale === 'function') syncUpscale(); if (typeof syncUnblur === 'function') syncUnblur(); }
 function resizeReadout(){
   const w = +rw.value||0, h = +rh.value||0, b = S.base;
   const pct = Math.round(w/b.width*100);
@@ -1734,6 +1734,85 @@ $('#upGo').onclick = async () => {
     else toast('The photo couldn’t be upscaled. The first time, Tinto needs the internet to download the model.');
   } finally {
     stop(); upBusy = false; $('#upStatus').hidden = true; syncUpscale();
+  }
+};
+
+/* ---------- Fix blur (Restormer for the whole photo, CodeFormer for faces; see unblur-core.js) ---------- */
+var ubBusy = false, ubStrength = 80;   // var: syncUnblur can be reached before this part has run
+var ubEngine = () => { const a = AI(); return a && a.unblur ? a : null; };
+var ubCanSharpen = () => { const a = ubEngine(); return !!a && a.unblurSharpen !== false; };
+// the whole-photo sharpen works in 512 px tiles; keep it to photos a computer gets through in reasonable time
+var UB_MAX = 4200;
+function syncUnblur(){
+  const box = $('#unblurBox'); if (!box) return;
+  const ai = ubEngine && ubEngine(); box.hidden = !ai || !S.base;
+  if (box.hidden) return;
+  const canSharpen = ubCanSharpen();
+  $('#ubSharpenRow').hidden = !canSharpen;
+  if (!canSharpen) $('#ubSharpen').checked = false;
+  const sharpen = $('#ubSharpen').checked, faces = $('#ubFaces').checked;
+  $('#ubStrengthRow').hidden = !faces;
+  $('#ubStrength').value = ubStrength; fill($('#ubStrength'), ubStrength, 0, 100); $('#ubStrengthOut').textContent = ubStrength + '%';
+  const b = S.base, long = Math.max(b.width, b.height), tooBig = sharpen && long > UB_MAX;
+  let msg;
+  if (!sharpen && !faces) msg = 'Choose what to fix.';
+  else if (tooBig) msg = `This photo is ${b.width} × ${b.height}. Sharpening works on photos up to ${UB_MAX} px across; shrink it first in Resize, or untick Sharpen to just fix faces.`;
+  else {
+    // rough guide from tests on a modest 2-core machine: about 20 s per 512 px tile to sharpen,
+    // and per face about 7 s on a computer or 30 s on a phone
+    const tiles = sharpen ? TintoUnblur.tilesFor(b.width, b.height) : 0, secs = tiles*20, eta = secs < 60 ? 'under a minute' : secs < 90 ? 'about a minute' : `about ${Math.round(secs/60)} minutes`;
+    const perFace = NATIVE ? 'about half a minute per face' : 'a few seconds per face';
+    msg = sharpen ? `Sharpening takes ${eta}${faces ? `, then ${perFace}` : ''}. It uses a lot of memory while it runs.` : `Takes ${perFace}.`;
+  }
+  $('#ubReadout').textContent = msg;
+  $('#ubGo').disabled = ubBusy || tooBig || !(sharpen || faces); $('#ubGo').hidden = ubBusy;
+}
+$('#ubSharpen').onchange = syncUnblur; $('#ubFaces').onchange = syncUnblur;
+$('#ubStrength').addEventListener('input', () => { ubStrength = +$('#ubStrength').value; syncUnblur(); });
+$('#ubCancel').onclick = () => { const a = ubEngine(); if (a) a.cancelUnblur(); $('#ubMsg').textContent = 'Stopping…'; };
+$('#ubGo').onclick = async () => {
+  const ai = ubEngine(), src = S.base; if (!ai || !src || ubBusy) return;
+  const opts = {sharpen: $('#ubSharpen').checked && ubCanSharpen(), faces: $('#ubFaces').checked, strength: ubStrength/100};
+  if (!opts.sharpen && !opts.faces) return;
+  ubBusy = true; syncUnblur();
+  const w = src.width, h = src.height, d = src.getContext('2d').getImageData(0, 0, w, h).data, rgb = new Uint8Array(w*h*3);
+  let hasAlpha = false;
+  for (let i=0, j=0, q=0; i<w*h; i++, j+=4, q+=3){ rgb[q] = d[j]; rgb[q+1] = d[j+1]; rgb[q+2] = d[j+2]; if (d[j+3] < 255) hasAlpha = true; }
+  $('#ubStatus').hidden = false; $('#ubBar').style.width = '0%'; $('#ubMsg').textContent = 'Getting ready…';
+  let t0 = 0, lastStep = '';
+  const stop = ai.onUnblurProgress(p => {
+    if (p.phase === 'loading') $('#ubMsg').textContent = 'Getting ready…';
+    else if (p.phase === 'download'){ const pc = Math.round((p.progress || 0)*100); $('#ubMsg').textContent = `Downloading the AI models (first time only)… ${pc}%`; $('#ubBar').style.width = pc + '%'; }
+    else if (p.phase === 'working'){
+      if (p.step !== lastStep){ lastStep = p.step; t0 = performance.now(); }
+      // sharpening is most of the work when it's on
+      const share = opts.sharpen && opts.faces ? (p.step === 'sharpen' ? [0, 0.85] : [0.85, 0.15]) : [0, 1];
+      const pr = share[0] + share[1]*(p.progress || 0); $('#ubBar').style.width = Math.round(pr*100) + '%';
+      if (p.step === 'faces-find') $('#ubMsg').textContent = 'Looking for faces…';
+      else {
+        const what = p.step === 'sharpen' ? 'Sharpening' : `Fixing faces${p.total ? ` (${Math.min(p.done + 1, p.total)} of ${p.total})` : ''}`;
+        let left = '';
+        if (p.done > 0 && p.total){ const s = (performance.now() - t0)/p.done*(p.total - p.done)/1000; left = s < 60 ? ' · under a minute left' : ` · about ${Math.round(s/60)} min left`; }
+        $('#ubMsg').textContent = `${what}…${left}`;
+      }
+    }
+  });
+  try {
+    const r = await ai.unblur(rgb, w, h, opts);
+    if (opts.faces && !opts.sharpen && !r.faces){ toast('No faces found to fix. Try Sharpen the whole photo instead.'); return; }
+    const out = mk(w, h), ox = out.getContext('2d'), id = ox.createImageData(w, h), od = id.data;
+    for (let i=0, j=0, q=0; i<w*h; i++, j+=4, q+=3){ od[j] = r.rgb[q]; od[j+1] = r.rgb[q+1]; od[j+2] = r.rgb[q+2]; od[j+3] = hasAlpha ? d[j+3] : 255; }
+    ox.putImageData(id, 0, 0);
+    const bm = bgMasks.get(src); if (bm) bgMasks.set(out, bm); const sm = skyMasks.get(src); if (sm) skyMasks.set(out, sm);
+    S.base = out; commit(); rebuildPreview(); syncResize();
+    const parts = [opts.sharpen ? 'Sharpened' : '', opts.faces ? (r.faces ? `fixed ${r.faces} face${r.faces === 1 ? '' : 's'}` : 'no faces found') : ''].filter(Boolean).join(', ');
+    toast(`${parts[0].toUpperCase() + parts.slice(1)}. Hold Compare to see the difference.`);
+  } catch (e){
+    if (e && /cancel/i.test(String(e.message))) toast('Fix blur stopped. Your photo is unchanged.');
+    else if (e && /memory|allocat|bad_alloc/i.test(String(e.message))) toast('Not enough memory to sharpen a photo this big. Shrink it in Resize first, or untick Sharpen.');
+    else toast('The photo couldn’t be fixed. The first time, Tinto needs the internet to download the AI models.');
+  } finally {
+    stop(); ubBusy = false; $('#ubStatus').hidden = true; syncUnblur();
   }
 };
 

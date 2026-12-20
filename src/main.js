@@ -468,6 +468,22 @@ ipcMain.handle('photo:upscale', async (event, req) => {
 });
 ipcMain.on('photo:upscale-cancel', () => cutout.cancelUpscale());
 
+ipcMain.handle('photo:unblur', async (event, req) => {
+  if (cutoutBusy) throw new Error('Tinto is still busy with the last picture.');
+  const { rgb, w, h, opts } = req || {};
+  if (!(rgb instanceof Uint8Array) || !Number.isInteger(w) || !Number.isInteger(h) || rgb.length !== w * h * 3 || !opts || !(opts.sharpen || opts.faces)) {
+    throw new Error('There’s no picture to fix.');
+  }
+  const send = p => { if (!event.sender.isDestroyed()) event.sender.send('photo:unblur-progress', p); };
+  cutoutBusy = true;
+  try {
+    return await cutout.unblur(rgb, w, h, { sharpen: !!opts.sharpen, faces: !!opts.faces, strength: Math.max(0, Math.min(1, Number(opts.strength) || 0)) }, send);
+  } finally {
+    cutoutBusy = false;
+  }
+});
+ipcMain.on('photo:unblur-cancel', () => cutout.cancelUnblur());
+
 ipcMain.handle('photo:sky-mask', async (event, req) => {
   if (cutoutBusy) throw new Error('Tinto is still busy with the last picture.');
   const { rgb, w, h } = req || {};

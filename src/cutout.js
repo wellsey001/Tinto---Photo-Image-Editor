@@ -14,6 +14,9 @@ const UPSCALE_MODELS = {
   4: { id: 'Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr', dtype: 'q8' },
 };
 const { upscaleTiles } = require('./renderer/upscale-tiles.js');
+// Fix blur: Restormer (whole photo), YuNet (finds faces) and CodeFormer (redraws faces), run with onnxruntime directly.
+const UNBLUR = require('./renderer/unblur-core.js');
+const fs = require('fs'), path = require('path'), os = require('os');
 
 function createCutout({ cacheDir } = {}) {
   const ready = {}, loading = {};
@@ -88,7 +91,70 @@ function createCutout({ cacheDir } = {}) {
     return new Uint8Array(mask.data);
   }
 
-  return { maskFor, skyMaskFor, upscale, cancelUpscale };
+  /* ---------- Fix blur ---------- */
+  const modelDir = path.join(cacheDir || os.tmpdir(), 'tinto-unblur');
+  const sessions = {};
+  let stopUnblur = false;
+  // download a model the first time (to a .part file, renamed when complete), reporting bytes as they arrive
+  async function fetchModel(key, onBytes){
+    const m = UNBLUR.MODELS[key], file = path.join(modelDir, m.file);
+    if (fs.existsSync(file) && fs.statSync(file).size > 0) return file;
+    fs.mkdirSync(modelDir, { recursive: true });
+    const res = await fetch(m.url);
+    if (!res.ok || !res.body) throw new Error(`Couldn’t download ${m.file} (${res.status}).`);
+    const total = Number(res.headers.get('content-length')) || m.mb * 1e6, part = file + '.part', out = fs.createWriteStream(part);
+    let got = 0;
+    try {
+      for await (const chunk of res.body){
+        if (stopUnblur) throw Object.assign(new Error('cancelled'), { cancelled: true });
+        got += chunk.length; onBytes(key, got, total);
+        if (!out.write(chunk)) await new Promise(r => out.once('drain', r));
+      }
+      await new Promise((r, j) => out.end(e => e ? j(e) : r()));
+      fs.renameSync(part, file);
+    } catch (e){ out.destroy(); try { fs.unlinkSync(part); } catch {} throw e; }
+    return file;
+  }
+  async function session(key){
+    if (!sessions[key]){
+      const ort = require('onnxruntime-node');
+      // Restormer works on big tiles; without the memory pool it gives its memory back between tiles
+      const opts = key === 'restormer' ? { enableCpuMemArena: false, enableMemPattern: false } : {};
+      sessions[key] = await ort.InferenceSession.create(path.join(modelDir, UNBLUR.MODELS[key].file), opts);
+    }
+    return sessions[key];
+  }
+  async function unblur(rgb, w, h, opts, onProgress = () => {}){
+    stopUnblur = false;
+    const need = ['yunet', 'codeformer', 'restormer'].filter(k => k === 'restormer' ? opts.sharpen : opts.faces);
+    // one download percentage across the models that aren't here yet
+    const bytes = {}, sizes = {};
+    for (const k of need) sizes[k] = UNBLUR.MODELS[k].mb * 1e6;
+    onProgress({ phase: 'loading' });
+    for (const k of need){
+      await fetchModel(k, (key, got, total) => {
+        bytes[key] = got; sizes[key] = total;
+        const t = Object.values(sizes).reduce((a, b) => a + b, 0), g = Object.values(bytes).reduce((a, b) => a + b, 0);
+        onProgress({ phase: 'download', progress: g / t });
+      });
+    }
+    const ort = require('onnxruntime-node');
+    const run = async (key, data, dims) => {
+      const s = await session(key), out = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', data, dims) }), r = {};
+      for (const k in out) r[k] = { data: out[k].data, dims: out[k].dims };
+      return r;
+    };
+    try {
+      const r = await UNBLUR.unblur(run, rgb, w, h, { sharpen: !!opts.sharpen, faces: !!opts.faces, strength: opts.strength ?? 0.8, onProgress, stop: () => stopUnblur });
+      return { rgb: r.rgb, faces: r.faces };
+    } finally {
+      // Restormer holds a lot of memory; let it go until next time
+      if (sessions.restormer){ try { await sessions.restormer.release(); } catch {} delete sessions.restormer; }
+    }
+  }
+  function cancelUnblur() { stopUnblur = true; }
+
+  return { maskFor, skyMaskFor, upscale, cancelUpscale, unblur, cancelUnblur };
 }
 
 module.exports = { createCutout, SEG_MODEL, SKY_MODEL, UPSCALE_MODELS };

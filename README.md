@@ -60,6 +60,7 @@ If you have version 1.0.0 on Windows, download and run the newest installer once
 ## Features
 
 - **Adjust:** exposure, brightness, contrast, highlights, shadows, whites, blacks, saturation, vibrance, warmth, tint, hue, split tone, fade, vignette, grain and sharpness, with a live RGB histogram and clipping warning.
+- **Fix blur:** (in Resize) AI that sharpens soft or slightly out-of-focus photos (Restormer) and redraws blurry faces clearly (CodeFormer), including small faces at the back of group shots, with a face strength slider. Runs on your device; the models download the first time (about 245 MB). On Android it fixes faces; sharpening the whole photo needs more memory than a phone has, so it's computer only.
 - **Auto:** one click edits the photo the way a photo editor would: removes colour casts, sets exposure from the mid-tones without blowing out bright areas, recovers highlights, opens up shadows, sets clean white and black points so nothing looks flat or hazy, then adds a touch of contrast, vibrance and sharpening. Night shots stay night shots.
 - **Filters:** 33 presets, from Cinema and Portra to Lomo, Vintage and Silver, with live thumbnails and a strength slider.
 - **Hex it:** one tap gives the photo a dark, alternative colour grade, picked to suit the photo, the way a colourist would do it: skin kept natural, shadows and highlights tinted, film-style blacks. Tap again for another of the eight.
@@ -217,3 +218,8 @@ The editor page runs with context isolation, the sandbox on and Node integration
 ## Credits
 
 Emoji are [Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji), used under the MIT licence (see `src/renderer/emoji/LICENSE-fluentui-emoji.txt`).
+
+Fix blur uses three models, downloaded from Hugging Face the first time it's used (they are not part of Tinto's code):
+- [Restormer](https://github.com/swz30/Restormer) defocus deblurring by Zamir et al. (MIT), in the ONNX conversion from [levxme/deblur-models](https://huggingface.co/levxme/deblur-models).
+- [CodeFormer](https://github.com/sczhou/CodeFormer) face restoration by Zhou et al., under the S-Lab License 1.0, which allows **non-commercial use only**, from the same conversion.
+- [YuNet](https://huggingface.co/opencv/face_detection_yunet) face detection by Shiqi Yu et al. (MIT), from OpenCV.

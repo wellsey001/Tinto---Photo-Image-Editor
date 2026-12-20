@@ -209,6 +209,20 @@
               <div class="up-line"><span id="upMsg">Getting ready…</span><button class="btn small" id="upCancel" type="button">Cancel</button></div>
             </div>
           </div>
+          <div class="sub upscale" id="unblurBox">
+            <div class="group-h">Fix blur</div>
+            <p class="hint">Sharpens soft or slightly out-of-focus photos and redraws blurry faces clearly. Runs on your device.</p>
+            <label class="check" id="ubSharpenRow"><input type="checkbox" id="ubSharpen" checked> Sharpen the whole photo</label>
+            <label class="check"><input type="checkbox" id="ubFaces" checked> Fix faces</label>
+            <div class="row" id="ubStrengthRow"><label for="ubStrength">Face strength</label><output id="ubStrengthOut"></output><input type="range" id="ubStrength" min="0" max="100" value="80"></div>
+            <div class="readout" id="ubReadout"></div>
+            <button class="btn primary wide" id="ubGo" type="button">Fix blur</button>
+            <div class="up-status" id="ubStatus" hidden>
+              <div class="up-bar"><i id="ubBar"></i></div>
+              <div class="up-line"><span id="ubMsg">Getting ready…</span><button class="btn small" id="ubCancel" type="button">Cancel</button></div>
+            </div>
+            <p class="hint">Fix faces redraws each face, so people can look a little different. If someone doesn’t look like themselves, Undo and try a lower face strength.</p>
+          </div>
         </div>
 
         <div class="pane" id="pane-text" hidden>
@@ -508,6 +522,7 @@
 <script src="inpaint-worker.js"></script>
   <script src="gif.js"></script>
   <script src="upscale-tiles.js"></script>
+  <script src="unblur-core.js"></script>
   <script src="ai-web.js"></script>
   <script src="app.js"></script>
 </body>

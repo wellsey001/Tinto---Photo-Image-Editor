@@ -57,6 +57,14 @@ contextBridge.exposeInMainWorld('tinto', {
   skyMask: (rgb, w, h) => ipcRenderer.invoke('photo:sky-mask', { rgb, w, h }),
   upscale: (rgb, w, h, f) => ipcRenderer.invoke('photo:upscale', { rgb, w, h, f }),
   cancelUpscale: () => ipcRenderer.send('photo:upscale-cancel'),
+  /** Fix blur: opts {sharpen, faces, strength}; resolves to {rgb, faces}. */
+  unblur: (rgb, w, h, opts) => ipcRenderer.invoke('photo:unblur', { rgb, w, h, opts }),
+  cancelUnblur: () => ipcRenderer.send('photo:unblur-cancel'),
+  onUnblurProgress: cb => {
+    const h = (_e, p) => cb(p);
+    ipcRenderer.on('photo:unblur-progress', h);
+    return () => ipcRenderer.removeListener('photo:unblur-progress', h);
+  },
   onUpscaleProgress: cb => {
     const h = (_e, p) => cb(p);
     ipcRenderer.on('photo:upscale-progress', h);
