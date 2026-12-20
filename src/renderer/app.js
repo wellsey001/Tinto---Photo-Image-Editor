@@ -588,9 +588,13 @@ function rebuildPreview(zoomOnly){
   lastDims = dims;
   const dpr = Math.min(window.devicePixelRatio||1, 2);
   // zoomed in, the preview is drawn at a higher resolution so detail stays sharp
-  const maxD = Math.min(zoomLevel > 1 ? 4096 : 1800, Math.max(700, Math.max(st.width, st.height)*dpr*Math.max(1, zoomLevel)));
+  // (phones keep it smaller: every edit redraws the whole preview, and a huge one makes the app stall)
+  const phone = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const maxD = Math.min(zoomLevel > 1 ? (phone ? 2600 : 4096) : 1800, Math.max(700, Math.max(st.width, st.height)*dpr*Math.max(1, zoomLevel)));
   const sc = Math.min(1, maxD/Math.max(b.width, b.height));
   const w = Math.max(1, Math.round(b.width*sc)), h = Math.max(1, Math.round(b.height*sc));
+  // zooming out (or a small change) doesn't need a new preview: the one showing is already sharp enough
+  if (zoomOnly && zoomLevel > 1 && view.width >= w*0.9 && view.width <= w*1.6) return;
   prevData = scaleCanvas(b, w, h).getContext('2d').getImageData(0,0,w,h);
   for (const c of [view, photoC, rawC]){ c.width = w; c.height = h; }
   rawX.putImageData(prevData, 0, 0);
@@ -2364,7 +2368,7 @@ function applyZoom(sharpen = true){
   zoomUI.querySelector('.zv').textContent = Math.round(zoomLevel*100) + '%';
   zoomUI.classList.toggle('on', zoomLevel > 1);
   placeSel(); if (tab==='crop') placeOverlay();
-  if (sharpen){ clearTimeout(zoomTimer); zoomTimer = setTimeout(() => { if (S.base && tab !== 'collage') rebuildPreview(true); }, 260); }
+  if (sharpen){ clearTimeout(zoomTimer); zoomTimer = setTimeout(() => { if (S.base && tab !== 'collage') rebuildPreview(true); }, 400); }
 }
 /* zoom to z, keeping the screen point (cx, cy) over the same spot of the photo */
 function zoomTo(z, cx, cy){
@@ -2374,7 +2378,7 @@ function zoomTo(z, cx, cy){
   panX = (cx - c.x) - ((cx - c.x) - panX) * f; panY = (cy - c.y) - ((cy - c.y) - panY) * f;
   zoomLevel = z; applyZoom();
 }
-function resetZoom(){ zoomLevel = 1; panX = panY = 0; applyZoom(false); }
+function resetZoom(){ zoomLevel = 1; panX = panY = 0; applyZoom(true); }
 function startPan(e){
   e.preventDefault();
   panDrag = {id:e.pointerId, x:e.clientX, y:e.clientY, px:panX, py:panY};

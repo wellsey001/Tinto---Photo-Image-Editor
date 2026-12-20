@@ -136,8 +136,14 @@
         for (const k in out) r[k] = {data: out[k].data, dims: out[k].dims};
         return r;
       };
-      const r = await window.TintoUnblur.unblur(run, rgb, w, h, {sharpen: false, faces: true, strength: opts.strength ?? 0.8, onProgress: emit, stop: () => stopUnblur});
-      return {rgb: r.rgb, faces: r.faces};
+      try {
+        const r = await window.TintoUnblur.unblur(run, rgb, w, h, {sharpen: false, faces: true, strength: opts.strength ?? 0.8, onProgress: emit, stop: () => stopUnblur});
+        return {rgb: r.rgb, faces: r.faces};
+      } finally {
+        // the face models take several hundred MB; on a phone that memory is needed for editing (zooming in especially),
+        // so let them go. Next time they load again from the phone's cache in a few seconds.
+        for (const k of Object.keys(sessions)){ try { await sessions[k].release(); } catch {} delete sessions[k]; }
+      }
     });
   }
 
