@@ -5566,6 +5566,28 @@ if (NATIVE){
   });
 }
 
+/* Photos shared from Glimpse or any other app (Android) */
+async function takeShared() {
+  const S = plugin('SharedIn');
+  if (!S) return;
+  const { files } = await S.take();
+  if (!files || !files.length) return;
+  const got = [];
+  for (const f of files) {
+    try {
+      const r = await fetch(window.Capacitor.convertFileSrc(f.path));
+      if (r.ok) got.push(new File([await r.blob()], f.name, { type: f.type, lastModified: Date.now() }));
+    } catch { /* that one couldn't be read */ }
+  }
+  S.done().catch(() => {});
+  if (!got.length) { toast('That photo couldn\u2019t be opened.'); return; }
+  // Opening a photo replaces what's on screen, so ask if there's unsaved work
+  if (hist[hi] !== savedAt && hist.length > 1 && !confirm('Open the shared photo? Changes to the one on screen will be lost.')) return;
+  if (tab === 'collage') setTab('adjust');
+  openFile(got[0]);
+}
+if (NATIVE && plugin('SharedIn')) plugin('SharedIn').addListener('files', () => { takeShared().catch(() => toast('That photo couldn\u2019t be opened.')); });
+
 /* Android settings. mobile/opening.js reads tinto.opening before anything else loads. */
 if (NATIVE){
   const box = $('#setOpening'), modal = $('#settingsModal');

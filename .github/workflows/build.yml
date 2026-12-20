@@ -203,6 +203,7 @@ jobs:
           npx cap add android
           npx @capacitor/assets generate --android --iconBackgroundColor '#efb34a' --iconBackgroundColorDark '#efb34a' --splashBackgroundColor '#121316' --splashBackgroundColorDark '#121316'
           npx cap sync android
+          node android-setup.js
 
       - name: Check the AI tools work inside the page
         run: |
